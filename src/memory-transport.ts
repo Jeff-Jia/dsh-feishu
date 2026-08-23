@@ -55,7 +55,15 @@ export interface MemoryTransportOptions {
 /** One recorded send/update in the outbox. */
 export interface MemoryOutboxRecord {
   readonly seq: number;
-  readonly kind: 'text' | 'card' | 'patch' | 'file' | 'image' | 'reaction' | 'delete';
+  readonly kind:
+    | 'text'
+    | 'card'
+    | 'patch'
+    | 'patch-callback'
+    | 'file'
+    | 'image'
+    | 'reaction'
+    | 'delete';
   readonly at: number;
   readonly chatId?: string;
   readonly messageId?: string;
@@ -70,6 +78,10 @@ export interface MemoryOutboxRecord {
   readonly action?: 'add' | 'remove';
   readonly emojiType?: string;
   readonly reactionId?: string;
+  /** Delayed-update (`patch-callback`) records: the callback token and the
+   *  clicking user the card was replaced for. */
+  readonly token?: string;
+  readonly operatorOpenId?: string;
 }
 
 /**
@@ -189,6 +201,15 @@ export class MemoryTransport implements FeishuTransport {
   /** Record a card update in the outbox. */
   async updateCard(messageId: string, card: CardJson): Promise<void> {
     this.record({ kind: 'patch', messageId, card });
+  }
+
+  /** Record a delayed-update (card-callback token) card replacement. */
+  async updateCardFromCallback(
+    token: string,
+    operatorOpenId: string,
+    card: CardJson,
+  ): Promise<void> {
+    this.record({ kind: 'patch-callback', card, token, operatorOpenId });
   }
 
   /** Record a message recall in the outbox. */

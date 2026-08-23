@@ -105,6 +105,11 @@ class RecordingTransport implements FeishuTransport {
     this.updatedCards.push(card);
     this.updatedMessageIds.push(messageId);
   }
+  async updateCardFromCallback(
+    _token: string,
+    _operatorOpenId: string,
+    _card: CardJson,
+  ): Promise<void> {}
   /** Which card each in-place update targeted (per-card stack assertions). */
   readonly updatedMessageIds: string[] = [];
   readonly deletedMessages: string[] = [];

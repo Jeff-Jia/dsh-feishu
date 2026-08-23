@@ -18,6 +18,7 @@ import { SessionMap } from '../../src/session-map.js';
 class RecordingTransport implements FeishuTransport {
   sentCards: CardJson[] = [];
   updatedCards: CardJson[] = [];
+  callbackUpdatedCards: Array<{ token: string; operatorOpenId: string; card: CardJson }> = [];
   sentTexts: Array<{ chatId: string; text: string }> = [];
 
   async start(): Promise<void> {}
@@ -49,6 +50,13 @@ class RecordingTransport implements FeishuTransport {
   }
   async updateCard(_messageId: string, card: CardJson): Promise<void> {
     this.updatedCards.push(card);
+  }
+  async updateCardFromCallback(
+    token: string,
+    operatorOpenId: string,
+    card: CardJson,
+  ): Promise<void> {
+    this.callbackUpdatedCards.push({ token, operatorOpenId, card });
   }
   async deleteMessage(_messageId: string): Promise<void> {}
   async downloadImage(
@@ -93,12 +101,13 @@ function makeController(): {
   return { transport, controller: new InteractionCardController(host), agent };
 }
 
-function action(kind: string, extra: Record<string, string> = {}): CardAction {
+function action(kind: string, extra: Record<string, string> = {}, token?: string): CardAction {
   return {
     messageId: 'msg-1',
     chatId: 'oc_chat',
     operatorOpenId: 'ou_user',
     value: { kind, ...extra },
+    ...(token !== undefined ? { token } : {}),
   };
 }
 
@@ -115,9 +124,36 @@ describe('InteractionCardController', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     h.controller.handleCardAction(action('approval', { id: 'approval-1', decision: 'allow' }));
     await expect(pending).resolves.toBe('allowed-once');
-    // The card is settled into its decided state (deferred macrotask).
+    // The card is settled into its decided state (deferred macrotask). No
+    // token on the action → the unconditional patch path is used.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(h.transport.updatedCards).toHaveLength(1);
+    expect(h.transport.callbackUpdatedCards).toHaveLength(0);
+  });
+
+  it('settles a clicked approval card via the delayed-update token', async () => {
+    const h = makeController();
+    const pending = h.controller.handleApprovalRequest({
+      agent: h.agent,
+      toolName: 'bash',
+      reason: 'run a command',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    h.controller.handleCardAction(
+      action('approval', { id: 'approval-1', decision: 'allow' }, 'c-token-approval'),
+    );
+    await expect(pending).resolves.toBe('allowed-once');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A real click carries the delayed-update token, so the decided card goes
+    // through updateCardFromCallback (interactive/v1/card/update), never the
+    // unconditional message.patch.
+    expect(h.transport.updatedCards).toHaveLength(0);
+    expect(h.transport.callbackUpdatedCards).toHaveLength(1);
+    expect(h.transport.callbackUpdatedCards[0]?.token).toBe('c-token-approval');
+    expect(h.transport.callbackUpdatedCards[0]?.operatorOpenId).toBe('ou_user');
+    expect(JSON.stringify(h.transport.callbackUpdatedCards[0]?.card.elements)).toContain(
+      'Allowed once',
+    );
   });
 
   it('settles rejected on Reject and cancelled on abort', async () => {
@@ -162,6 +198,24 @@ describe('InteractionCardController', () => {
     await expect(pending).resolves.toEqual({
       answers: [{ id: 'q1', selected: ['B'] }],
     });
+  });
+
+  it('settles a clicked question card via the delayed-update token', async () => {
+    const h = makeController();
+    const pending = h.controller.askQuestions({
+      agent: h.agent,
+      questions: [{ id: 'q1', question: 'Which one?', options: [{ label: 'A' }, { label: 'B' }] }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    h.controller.handleCardAction(action('question', { id: 'q1', answer: 'B' }, 'c-token-q1'));
+    await expect(pending).resolves.toEqual({
+      answers: [{ id: 'q1', selected: ['B'] }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.transport.updatedCards).toHaveLength(0);
+    expect(h.transport.callbackUpdatedCards).toHaveLength(1);
+    expect(h.transport.callbackUpdatedCards[0]?.token).toBe('c-token-q1');
+    expect(JSON.stringify(h.transport.callbackUpdatedCards[0]?.card.elements)).toContain('B');
   });
 
   it('multi-select toggles accumulate and submit settles the selection', async () => {

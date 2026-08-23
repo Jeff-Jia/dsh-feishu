@@ -21,7 +21,7 @@ import type {
 } from '../bridge.js';
 import type { CardAction, FeishuTransport, SentCard } from '../feishu/types.js';
 import type { SessionMap } from '../session-map.js';
-import { InteractionRegistry } from './interactions.js';
+import { InteractionRegistry, type InteractionSource } from './interactions.js';
 import {
   buildApprovalCard,
   buildApprovalDecidedCard,
@@ -122,17 +122,22 @@ export class InteractionCardController {
       return 'unavailable';
     }
     return new Promise<ApprovalOutcomeLike>((resolve) => {
-      this.interactions.register(requestId, chatId, messageId, (outcome) => {
+      this.interactions.register(requestId, chatId, messageId, (outcome, source) => {
         this.host.logger.debug(`approval ${requestId} settled: ${String(outcome)}`);
         // Turn the card into its static decided state, deferred out of the
         // card-callback ACK (botmux rule), then re-assert the streaming card.
+        // A click must go through the delayed-update API (its token); a
+        // timeout/abort has no click, so the unconditional patch applies.
         const settled: ApprovalOutcomeLike = outcome as ApprovalOutcomeLike;
         setTimeout(() => {
-          void this.host.transport
-            .updateCard(messageId, buildApprovalDecidedCard(settled))
-            .catch((error: unknown) => {
-              this.host.logger.warn(`approval card settle update failed: ${String(error)}`);
-            });
+          const update = this.decidedCardUpdate(
+            messageId,
+            buildApprovalDecidedCard(settled),
+            source,
+          );
+          void update.catch((error: unknown) => {
+            this.host.logger.warn(`approval card settle update failed: ${String(error)}`);
+          });
         }, 0);
         this.host.syncCard(chatId);
         resolve(settled);
@@ -216,45 +221,53 @@ export class InteractionCardController {
       // further taps do nothing, user report). Deferred out of the card
       // callback ACK. The target is the LATEST card the interaction points
       // at (a multi-select re-post retargets it), not the initial post.
-      const finalizeCard = (targetMessageId: string, answerText: string): void => {
+      const finalizeCard = (
+        targetMessageId: string,
+        answerText: string,
+        source?: InteractionSource,
+      ): void => {
         setTimeout(() => {
-          void this.host.transport
-            .updateCard(targetMessageId, buildQuestionAnsweredCard(question.question, answerText))
-            .catch((error: unknown) => {
-              this.host.logger.warn(`question card settle update failed: ${String(error)}`);
-            });
+          const update = this.decidedCardUpdate(
+            targetMessageId,
+            buildQuestionAnsweredCard(question.question, answerText),
+            source,
+          );
+          void update.catch((error: unknown) => {
+            this.host.logger.warn(`question card settle update failed: ${String(error)}`);
+          });
         }, 0);
       };
       if (view.options.length === 0) {
         // Free-text: await the next message in this chat.
         this.awaitingQuestionAnswers.set(chatId, { requestId });
-        this.interactions.register(requestId, chatId, messageId, (outcome) => {
+        this.interactions.register(requestId, chatId, messageId, (outcome, source) => {
           const pending = this.awaitingQuestionAnswers.get(chatId);
           if (pending?.requestId === requestId) this.awaitingQuestionAnswers.delete(chatId);
           const cancelled = outcome === 'cancelled';
           const text = cancelled ? '' : outcome;
-          finalizeCard(messageId, cancelled ? 'cancelled' : outcome);
+          finalizeCard(messageId, cancelled ? 'cancelled' : outcome, source);
           settleOne({ id: question.id, selected: [], ...(text === '' ? {} : { custom: text }) });
         });
         continue;
       }
       if (view.multiSelect) {
         this.questionState.set(requestId, { chatId, view, selection: [], messageId });
-        this.interactions.register(requestId, chatId, messageId, () => {
+        this.interactions.register(requestId, chatId, messageId, (_outcome, source) => {
           const state = this.questionState.get(requestId);
           this.questionState.delete(requestId);
           const selected = state?.selection ?? [];
           finalizeCard(
             state?.messageId ?? messageId,
             selected.length === 0 ? 'cancelled' : selected.join(', '),
+            source,
           );
           settleOne({ id: question.id, selected });
         });
         continue;
       }
       // Single-select: the chosen option label is the outcome.
-      this.interactions.register(requestId, chatId, messageId, (outcome) => {
-        finalizeCard(messageId, outcome);
+      this.interactions.register(requestId, chatId, messageId, (outcome, source) => {
+        finalizeCard(messageId, outcome, source);
         settleOne({ id: question.id, selected: [outcome] });
       });
     }
@@ -294,12 +307,35 @@ export class InteractionCardController {
   }
 
   /**
+   * Pick the update path for a just-settled interaction card. A click must go
+   * through the delayed-update API (the callback token) — `message.patch`
+   * (`updateCard`) is ignored by the Feishu client for a clicked card. A
+   * timeout/abort/free-text settlement has no click, so the unconditional
+   * patch applies.
+   */
+  private decidedCardUpdate(
+    messageId: string,
+    card: ReturnType<typeof buildApprovalDecidedCard>,
+    source?: InteractionSource,
+  ): Promise<void> {
+    return source?.token !== undefined
+      ? this.host.transport.updateCardFromCallback(source.token, source.operatorOpenId, card)
+      : this.host.transport.updateCard(messageId, card);
+  }
+
+  /**
    * Handle one interaction card action (approval / question /
    * question-toggle / question-submit / question-cancel). These settle
    * pending interactions; other kinds are ignored (the Bridge routes them).
    * @param action - the normalized card callback.
    */
   async handleCardAction(action: CardAction): Promise<void> {
+    // The click provenance threaded through resolveOnce so the settle callback
+    // can replace the just-clicked card via the delayed-update API.
+    const source: InteractionSource | undefined =
+      action.token !== undefined
+        ? { token: action.token, operatorOpenId: action.operatorOpenId }
+        : undefined;
     switch (action.value.kind) {
       case 'approval': {
         const id = action.value.id;
@@ -310,6 +346,7 @@ export class InteractionCardController {
           action.chatId,
           action.messageId,
           decision === 'allow' ? 'allowed-once' : 'rejected',
+          source,
         );
         return;
       }
@@ -318,7 +355,13 @@ export class InteractionCardController {
         const id = action.value.id;
         const answer = action.value.answer;
         if (id === undefined || answer === undefined) return;
-        this.interactions.resolveOnce(`question-${id}`, action.chatId, action.messageId, answer);
+        this.interactions.resolveOnce(
+          `question-${id}`,
+          action.chatId,
+          action.messageId,
+          answer,
+          source,
+        );
         return;
       }
       case 'question-toggle': {
@@ -345,13 +388,13 @@ export class InteractionCardController {
       }
       case 'question-submit': {
         const id = `question-${action.value.id ?? ''}`;
-        this.interactions.resolveOnce(id, action.chatId, action.messageId, 'submit');
+        this.interactions.resolveOnce(id, action.chatId, action.messageId, 'submit', source);
         return;
       }
       case 'question-cancel': {
         const id = `question-${action.value.id ?? ''}`;
         this.awaitingQuestionAnswers.delete(action.chatId);
-        this.interactions.resolveOnce(id, action.chatId, action.messageId, 'cancelled');
+        this.interactions.resolveOnce(id, action.chatId, action.messageId, 'cancelled', source);
         return;
       }
       default:

@@ -253,6 +253,9 @@ export function normalizeCardAction(data: RawCardActionEvent): CardAction | unde
       ? (rawForm as Record<string, string>)
       : undefined;
   const option = data.action?.option;
+  // The delayed-update token (valid ~30 min, ~2 uses) — the credential the
+  // delayed-update API needs to replace a card that was just interacted with.
+  const token = typeof data.token === 'string' && data.token !== '' ? data.token : undefined;
   return {
     messageId,
     chatId,
@@ -260,6 +263,7 @@ export function normalizeCardAction(data: RawCardActionEvent): CardAction | unde
     value: value as Record<string, string>,
     ...(option !== undefined ? { option } : {}),
     ...(formValue !== undefined ? { formValue } : {}),
+    ...(token !== undefined ? { token } : {}),
   };
 }
 
@@ -509,6 +513,30 @@ export class LarkTransport implements FeishuTransport {
       path: { message_id: messageId },
     });
     this.assertOk(response, 'im.v1.message.patch');
+  }
+
+  /**
+   * Update a card that was just interacted with, via the delayed-update API
+   * (`interactive/v1/card/update`). `message.patch` (`updateCard`) is ignored
+   * by the Feishu client for a clicked card — the callback's `token` is the
+   * only credential that can replace it. Card 1.0 requires `open_ids` on the
+   * replacement card (code 300090 otherwise), so the clicking user's open id
+   * is stamped in.
+   */
+  async updateCardFromCallback(
+    token: string,
+    operatorOpenId: string,
+    card: CardJson,
+  ): Promise<void> {
+    this.logger?.debug(
+      `transport updateCardFromCallback ${token.slice(0, 8)}…: ${card.header?.title?.content ?? '(no title)'}`,
+    );
+    const response = await this.client.request<{ code?: number; msg?: string }>({
+      method: 'POST',
+      url: '/open-apis/interactive/v1/card/update',
+      data: { token, card: { ...card, open_ids: [operatorOpenId] } },
+    });
+    this.assertOk(response, 'interactive.v1.card.update');
   }
 
   /** Recall (delete) a previously sent message; never throws (fire-and-forget). */

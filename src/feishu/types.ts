@@ -220,6 +220,14 @@ export interface CardAction {
   readonly option?: string;
   /** Values of form controls (select/input) when the button lives in a form. */
   readonly formValue?: Record<string, string>;
+  /**
+   * The delayed-update token carried by the `card.action.trigger` callback
+   * (valid ~30 minutes, ~2 uses). It is the only credential that can update
+   * the card that was just interacted with — `updateCard` (`message.patch`)
+   * is ignored by the client for a clicked card. Absent for callbacks that
+   * carry no token.
+   */
+  readonly token?: string;
 }
 
 /** Group membership counts, used for the 1-person-1-bot solo relaxation. */
@@ -265,8 +273,23 @@ export interface FeishuTransport {
   removeReaction(messageId: string, reactionId: string): Promise<void>;
   /** Send an interactive card; resolves with the created message id. */
   sendCard(chatId: string, card: CardJson): Promise<SentCard>;
-  /** Update an already-sent card in place (silent: no unread notification). */
+  /**
+   * Update an already-sent card in place (silent: no unread notification).
+   * This is the UNCONDITIONAL update path (`message.patch`) — it does not
+   * take effect on a card the user has just clicked; use
+   * {@link updateCardFromCallback} for interaction-triggered updates.
+   */
   updateCard(messageId: string, card: CardJson): Promise<void>;
+  /**
+   * Update a card that was just interacted with, via the delayed-update API
+   * (`interactive/v1/card/update`) keyed by the callback `token`. Feishu
+   * ignores `message.patch` (`updateCard`) for a clicked card, so this is the
+   * only path that renders a decided/answered state after a button tap.
+   * @param token - the delayed-update token from the `card.action.trigger`.
+   * @param operatorOpenId - the clicking user's open id (Card 1.0 `open_ids`).
+   * @param card - the complete replacement card JSON.
+   */
+  updateCardFromCallback(token: string, operatorOpenId: string, card: CardJson): Promise<void>;
   /** Recall (delete) a previously sent message. Fire-and-forget-safe: never throws. */
   deleteMessage(messageId: string): Promise<void>;
   /**

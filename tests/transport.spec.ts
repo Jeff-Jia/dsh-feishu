@@ -7,6 +7,7 @@
 import { Readable } from 'node:stream';
 import type { RawMessageEvent } from '@larksuiteoapi/node-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import type { CardJson } from '../src/feishu/types.js';
 import {
   FEISHU_HTTP,
   FeishuApiError,
@@ -252,6 +253,24 @@ describe('normalizeCardAction', () => {
     expect(action?.value).toEqual({ kind: 'repo-select' });
   });
 
+  it('extracts the delayed-update token from the callback', () => {
+    const action = normalizeCardAction({
+      context: { open_message_id: 'om_1', open_chat_id: 'oc_1' },
+      operator: { open_id: 'ou_1' },
+      action: { value: { kind: 'approval' } },
+      token: 'c-token-123',
+    } as never);
+    expect(action?.token).toBe('c-token-123');
+    // An absent or empty token stays absent (no empty-string carry-through).
+    const withoutToken = normalizeCardAction({
+      context: { open_message_id: 'om_1', open_chat_id: 'oc_1' },
+      operator: { open_id: 'ou_1' },
+      action: { value: { kind: 'stop' } },
+      token: '',
+    } as never);
+    expect(withoutToken?.token).toBeUndefined();
+  });
+
   it('returns undefined without actionable ids or a value object', () => {
     expect(normalizeCardAction({} as never)).toBeUndefined();
     expect(
@@ -422,6 +441,52 @@ describe('LarkTransport message-resource downloads', () => {
     await expect(transport.downloadFile('om_msg1', 'empty')).rejects.toThrow(
       /response carried no resource bytes/,
     );
+  });
+});
+
+describe('LarkTransport.updateCardFromCallback', () => {
+  it('POSTs the replacement card to the delayed-update API with open_ids', async () => {
+    const transport = new LarkTransport({
+      credentials: { appId: 'cli_test', appSecret: 'secret' },
+    });
+    const request = vi.fn().mockResolvedValue({ code: 0, msg: 'success' });
+    (transport as unknown as { client: { request: unknown } }).client = {
+      request,
+    } as never;
+
+    const card: CardJson = {
+      config: { wide_screen_mode: true },
+      header: { title: { tag: 'plain_text', content: 'Approval' }, template: 'wathet' },
+      elements: [],
+    };
+    await transport.updateCardFromCallback('c-token-1', 'ou_1', card);
+
+    expect(request).toHaveBeenCalledWith({
+      method: 'POST',
+      url: '/open-apis/interactive/v1/card/update',
+      data: {
+        token: 'c-token-1',
+        card: { ...card, open_ids: ['ou_1'] },
+      },
+    });
+  });
+
+  it('throws a FeishuApiError on a non-zero code', async () => {
+    const transport = new LarkTransport({
+      credentials: { appId: 'cli_test', appSecret: 'secret' },
+    });
+    const request = vi.fn().mockResolvedValue({ code: 300090, msg: 'openid empty' });
+    (transport as unknown as { client: { request: unknown } }).client = {
+      request,
+    } as never;
+
+    await expect(
+      transport.updateCardFromCallback('c-token-1', 'ou_1', { elements: [] }),
+    ).rejects.toMatchObject({
+      name: 'FeishuApiError',
+      operation: 'interactive.v1.card.update',
+      code: 300090,
+    });
   });
 });
 

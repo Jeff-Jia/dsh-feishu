@@ -34,6 +34,17 @@ the sandbox) and are the reason several card designs were reworked.
   right for a live streaming card. One card per turn: posted when the turn
   starts (that send notifies), patched as output arrives, and **finalized in
   place** — a completed or stopped turn sends no second bubble.
+- **`message.patch` does NOT update a card the user just clicked.** It is the
+  "unconditional" update path — correct for the live streaming card (patched
+  as output arrives, no interaction involved), but after a button tap the
+  Feishu client ignores it. The API still returns `code: 0`, so the failure is
+  silent: the card stays at its pre-click state even though the action settled.
+  Interaction-triggered updates must use the callback's `token` through the
+  delayed-update API (`POST /open-apis/interactive/v1/card/update`); Card 1.0
+  requires `open_ids` on the replacement card (code 300090 otherwise). The
+  approval and question cards settle through `updateCardFromCallback`; non-click
+  settlements (timeout / abort / free-text answer) fall back to `message.patch`,
+  which is correct because no interaction happened.
 - **Card size cap ≈ 109 KB** — long outputs are tail-truncated before
   render (`MAX_CARD_CHARS`).
 - **`lark_md` has no reliable escape syntax** — `**` is collapsed to `*`

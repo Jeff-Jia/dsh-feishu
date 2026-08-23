@@ -183,6 +183,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buttons exist and the actions work in the real dsh process (it used to
   degrade silently).
 
+### Fixed
+
+- **Approval and question cards now replace themselves after a button tap.**
+  The settle callback updated the clicked card via `message.patch`
+  (`PATCH /im/v1/messages/:message_id`), but Feishu only applies that
+  unconditional update to cards the user has NOT just interacted with — after
+  a tap the card silently stayed at "Approval needed" even though the approval
+  had already settled. The transport now captures the `card.action.trigger`
+  callback `token` and replaces a clicked card through the delayed-update API
+  (`interactive/v1/card/update`, stamping Card 1.0 `open_ids`), falling back
+  to `message.patch` for non-click settlements (timeout / abort / free-text
+  answer). See `docs/pitfalls.md` → "Feishu card layout constraints".
+
 ## [0.2.1] - 2026-08-20
 
 _Compatibility: dsh `0.1.0-rc.7` (npm `@latest`). This release ships the

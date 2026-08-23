@@ -525,9 +525,13 @@ callbacks (wrong chat/card, already settled, superseded card) are ignored.
 callback settles `'allowed-once'` / `'rejected'`; the request `signal`
 abort or a 5-minute timeout settles `'cancelled'`. After a decision the
 card is replaced in place by a static decided card (no buttons — further
-taps do nothing), deferred out of the callback ACK. Failure modes are
-fail-closed `'unavailable'` with a loud log: unknown chat, card send
-failure, or bridge disposal (every pending entry settles `'cancelled'`).
+taps do nothing), deferred out of the callback ACK. The replacement goes
+through the delayed-update API (`interactive/v1/card/update`) keyed by the
+callback `token` — `message.patch` is ignored for a just-clicked card — and
+falls back to `message.patch` for non-click settlements (timeout / abort).
+Failure modes are fail-closed `'unavailable'` with a loud log: unknown chat,
+card send failure, or bridge disposal (every pending entry settles
+`'cancelled'`).
 
 ### 9.2 Question card
 

@@ -50,6 +50,11 @@ class FakeTransport implements FeishuTransport {
     return { messageId: `msg-${this.sentCards.length}` };
   }
   async updateCard(_messageId: string, _card: CardJson): Promise<void> {}
+  async updateCardFromCallback(
+    _token: string,
+    _operatorOpenId: string,
+    _card: CardJson,
+  ): Promise<void> {}
   async deleteMessage(_messageId: string): Promise<void> {}
   async downloadImage(
     _messageId: string,

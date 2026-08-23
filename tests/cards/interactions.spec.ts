@@ -12,10 +12,19 @@ describe('InteractionRegistry', () => {
     const onSettle = vi.fn();
     registry.register('req-1', 'oc_chat', 'mem-1', onSettle, 60_000);
     expect(registry.resolveOnce('req-1', 'oc_chat', 'mem-1', 'allowed-once')).toBe(true);
-    expect(onSettle).toHaveBeenCalledWith('allowed-once');
+    expect(onSettle).toHaveBeenCalledWith('allowed-once', undefined);
     // A late callback is a no-op.
     expect(registry.resolveOnce('req-1', 'oc_chat', 'mem-1', 'rejected')).toBe(false);
     expect(onSettle).toHaveBeenCalledTimes(1);
+  });
+
+  it('threads the click provenance through to the settle callback', () => {
+    const registry = new InteractionRegistry();
+    const onSettle = vi.fn();
+    registry.register('req-1', 'oc_chat', 'mem-1', onSettle, 60_000);
+    const source = { token: 'c-token', operatorOpenId: 'ou_user' };
+    expect(registry.resolveOnce('req-1', 'oc_chat', 'mem-1', 'allowed-once', source)).toBe(true);
+    expect(onSettle).toHaveBeenCalledWith('allowed-once', source);
   });
 
   it('ignores callbacks from the wrong chat or card', () => {
@@ -35,7 +44,7 @@ describe('InteractionRegistry', () => {
       const onSettle = vi.fn();
       registry.register('req-1', 'oc_chat', 'mem-1', onSettle, 1_000);
       vi.advanceTimersByTime(1_001);
-      expect(onSettle).toHaveBeenCalledWith('cancelled');
+      expect(onSettle).toHaveBeenCalledWith('cancelled', undefined);
       expect(registry.has('req-1')).toBe(false);
     } finally {
       vi.useRealTimers();
@@ -49,7 +58,7 @@ describe('InteractionRegistry', () => {
       const onSettle = vi.fn();
       registry.register('req-1', 'oc_chat', 'mem-1', onSettle, 60_000);
       expect(registry.abort('req-1', 'cancelled')).toBe(true);
-      expect(onSettle).toHaveBeenCalledWith('cancelled');
+      expect(onSettle).toHaveBeenCalledWith('cancelled', undefined);
       vi.advanceTimersByTime(60_001);
       expect(onSettle).toHaveBeenCalledTimes(1);
     } finally {
@@ -63,7 +72,7 @@ describe('InteractionRegistry', () => {
     registry.register('q-1', 'oc_chat', 'mem-1', onSettle, 60_000);
     expect(registry.resolveDirect('q-1', 'oc_other', 'my answer')).toBe(false);
     expect(registry.resolveDirect('q-1', 'oc_chat', 'my answer')).toBe(true);
-    expect(onSettle).toHaveBeenCalledWith('my answer');
+    expect(onSettle).toHaveBeenCalledWith('my answer', undefined);
   });
 
   it('retarget points the callback check at the newest card', () => {
@@ -73,7 +82,7 @@ describe('InteractionRegistry', () => {
     expect(registry.retarget('q-1', 'mem-2')).toBe(true);
     expect(registry.resolveOnce('q-1', 'oc_chat', 'mem-1', 'x')).toBe(false);
     expect(registry.resolveOnce('q-1', 'oc_chat', 'mem-2', 'x')).toBe(true);
-    expect(onSettle).toHaveBeenCalledWith('x');
+    expect(onSettle).toHaveBeenCalledWith('x', undefined);
   });
 
   it('re-registering an id supersedes the previous entry', () => {
@@ -85,7 +94,7 @@ describe('InteractionRegistry', () => {
     expect(registry.resolveOnce('req-1', 'oc_chat', 'mem-1', 'x')).toBe(false);
     expect(registry.resolveOnce('req-1', 'oc_chat', 'mem-2', 'x')).toBe(true);
     expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledWith('x');
+    expect(second).toHaveBeenCalledWith('x', undefined);
   });
 
   it('dispose settles everything as cancelled', () => {

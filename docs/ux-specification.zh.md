@@ -287,7 +287,7 @@ harness 的裸 `/plan` 和 `/permission` 形式无法*选择*或*切换*：不�
 
 ### 9.1 审批卡片
 
-`approval/request` → surface 将 agent 映射到其聊天（`sessionMap.chatFor(agent.session.id)`），发布一张**审批卡片**（`🔐 Approval needed`，橙色）：工具名 + 请求者的理由，带 `✅ Allow once`（主按钮）和 `❌ Reject`（危险按钮）。卡片回调定案 `'allowed-once'` / `'rejected'`；请求的 `signal` 中止或 5 分钟超时定案 `'cancelled'`。决策之后，卡片原地替换为一张静态的已决策卡片（无按钮 —— 再点也没有任何作用），延迟到回调 ACK 之外。失败模式为 fail-closed 的 `'unavailable'` 并伴以响亮日志：未知聊天、卡片发送失败或 bridge 销毁（每个待处理条目都定案为 `'cancelled'`）。
+`approval/request` → surface 将 agent 映射到其聊天（`sessionMap.chatFor(agent.session.id)`），发布一张**审批卡片**（`🔐 Approval needed`，橙色）：工具名 + 请求者的理由，带 `✅ Allow once`（主按钮）和 `❌ Reject`（危险按钮）。卡片回调定案 `'allowed-once'` / `'rejected'`；请求的 `signal` 中止或 5 分钟超时定案 `'cancelled'`。决策之后，卡片原地替换为一张静态的已决策卡片（无按钮 —— 再点也没有任何作用），延迟到回调 ACK 之外。替换通过以回调 `token` 为凭据的延时更新 API（`interactive/v1/card/update`）完成 —— 对刚点击过的卡片 `message.patch` 会被忽略 —— 非点击结算（超时 / 中止）回退到 `message.patch`。失败模式为 fail-closed 的 `'unavailable'` 并伴以响亮日志：未知聊天、卡片发送失败或 bridge 销毁（每个待处理条目都定案为 `'cancelled'`）。
 
 ### 9.2 提问卡片
 

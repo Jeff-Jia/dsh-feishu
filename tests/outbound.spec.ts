@@ -37,6 +37,11 @@ class FakeTransport {
     return { messageId: 'om-card' };
   }
   async updateCard(_messageId: string, _card: CardJson): Promise<void> {}
+  async updateCardFromCallback(
+    _token: string,
+    _operatorOpenId: string,
+    _card: CardJson,
+  ): Promise<void> {}
   async deleteMessage(_messageId: string): Promise<void> {}
   async addReaction(_messageId: string, _emojiType: string): Promise<string> {
     return 'rx';
